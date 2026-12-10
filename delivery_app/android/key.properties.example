@@ -1,0 +1,5 @@
+# Copy this file to android/key.properties (never commit android/key.properties or *.jks)
+storeFile=C:/Users/YOUR_USER/keystores/freshbasket-delivery.jks
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyAlias=freshbasket_delivery
+keyPassword=REPLACE_WITH_KEY_PASSWORD

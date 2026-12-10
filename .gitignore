@@ -1,0 +1,43 @@
+# Environment files (never commit secrets; keep .env.example tracked)
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+key.properties
+google-services.json
+GoogleService-Info.plist
+firebase-service-account.json
+*-firebase-adminsdk-*.json
+
+# Node / Web
+node_modules/
+dist/
+build/
+coverage/
+npm-debug.log*
+
+# Local uploads & runtime artifacts
+backend/uploads/
+logs/
+*.log
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+**/build/
+**/.gradle/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# TypeScript build cache
+*.tsbuildinfo

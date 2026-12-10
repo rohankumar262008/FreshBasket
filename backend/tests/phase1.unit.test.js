@@ -44,6 +44,61 @@ describe('Phase 1 — Config, Security Redaction, Money Utils & Middleware Unit 
         { loadDotenv: false }
       )
     ).toThrow(/OTP_MODE=console/);
+
+    // Staging enforces strong secrets & COOKIE_SECURE=true, while allowing OTP_MODE=console
+    expect(() =>
+      loadEnv(
+        {
+          ...baseEnv,
+          NODE_ENV: 'staging',
+          COOKIE_SECURE: 'true',
+          OTP_HASH_SECRET: 'replace_with_strong_random_otp_secret_32chars'
+        },
+        { loadDotenv: false }
+      )
+    ).toThrow(/placeholder text in staging/);
+
+    expect(() =>
+      loadEnv(
+        {
+          ...baseEnv,
+          NODE_ENV: 'staging',
+          COOKIE_SECURE: 'false',
+          OTP_MODE: 'console'
+        },
+        { loadDotenv: false }
+      )
+    ).toThrow(/COOKIE_SECURE must be true in staging/);
+
+    const stagingEnv = loadEnv(
+      {
+        ...baseEnv,
+        NODE_ENV: 'staging',
+        COOKIE_SECURE: 'true',
+        OTP_MODE: 'console'
+      },
+      { loadDotenv: false }
+    );
+    expect(stagingEnv.NODE_ENV).toBe('staging');
+    expect(stagingEnv.OTP_MODE).toBe('console');
+  });
+
+  test('errorHandler suppresses internal error messages and stack traces in staging and production', async () => {
+    const stagingApp = express();
+    stagingApp.get('/boom', () => {
+      throw new Error('Sensitive internal DB connection detail');
+    });
+    stagingApp.use(
+      createErrorHandler({
+        NODE_ENV: 'staging'
+      })
+    );
+
+    const res = await request(stagingApp).get('/boom');
+    expect(res.status).toBe(500);
+    expect(res.body.error.debug).toBeUndefined();
+    expect(res.body.error.stack).toBeUndefined();
+    expect(JSON.stringify(res.body)).not.toContain('Sensitive internal DB connection detail');
   });
 
   test('redactSensitive removes OTP values, secrets, tokens, and auth headers', () => {

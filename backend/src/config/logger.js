@@ -15,7 +15,9 @@ function redactSensitive(value, depth = 0) {
     return {
       name: value.name,
       message: value.message,
-      ...(process.env.NODE_ENV !== 'production' ? { stack: value.stack } : {})
+      ...(process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'staging'
+        ? { stack: value.stack }
+        : {})
     };
   }
   if (typeof value === 'object') {
@@ -56,7 +58,13 @@ const logger = {
     console.error(formatLog('error', message, meta));
   },
   debug(message, meta) {
-    if (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'test') return;
+    if (
+      process.env.NODE_ENV === 'production' ||
+      process.env.NODE_ENV === 'staging' ||
+      process.env.NODE_ENV === 'test'
+    ) {
+      return;
+    }
     console.debug(formatLog('debug', message, meta));
   }
 };

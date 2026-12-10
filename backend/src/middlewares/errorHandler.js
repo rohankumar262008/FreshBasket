@@ -63,7 +63,7 @@ function createErrorHandler(env) {
       }
     };
 
-    if (env.NODE_ENV !== 'production' && err && err.stack && normalized.statusCode >= 500) {
+    if (env.NODE_ENV === 'development' && err && err.stack && normalized.statusCode >= 500) {
       payload.error.debug = err.message;
     }
 

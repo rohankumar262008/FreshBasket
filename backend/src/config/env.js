@@ -13,7 +13,7 @@ const booleanFlag = z
 
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
     API_PREFIX: z
       .string()
@@ -84,7 +84,7 @@ const envSchema = z
       });
     }
 
-    if (data.NODE_ENV === 'production') {
+    if (data.NODE_ENV === 'production' || data.NODE_ENV === 'staging') {
       const placeholderSecrets = ['replace_with_', 'changeme', 'secret123'];
       const secretFields = [
         ['JWT_ACCESS_SECRET', data.JWT_ACCESS_SECRET],
@@ -96,7 +96,7 @@ const envSchema = z
           ctx.addIssue({
             code: 'custom',
             path: [name],
-            message: `${name} cannot use placeholder text in production`
+            message: `${name} cannot use placeholder text in ${data.NODE_ENV}`
           });
         }
       }
@@ -105,11 +105,11 @@ const envSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['COOKIE_SECURE'],
-          message: 'COOKIE_SECURE must be true in production'
+          message: `COOKIE_SECURE must be true in ${data.NODE_ENV}`
         });
       }
 
-      if (data.OTP_MODE === 'console') {
+      if (data.NODE_ENV === 'production' && data.OTP_MODE === 'console') {
         ctx.addIssue({
           code: 'custom',
           path: ['OTP_MODE'],

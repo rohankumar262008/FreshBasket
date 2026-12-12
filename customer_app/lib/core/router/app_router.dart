@@ -15,12 +15,25 @@ import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/profile/presentation/addresses_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 
-final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authControllerProvider);
+class _RouterRefreshNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
 
-  return GoRouter(
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = _RouterRefreshNotifier();
+  ref.onDispose(refreshNotifier.dispose);
+
+  ref.listen<AuthState>(authControllerProvider, (prev, next) {
+    if (prev?.isAuthenticated != next.isAuthenticated) {
+      refreshNotifier.notify();
+    }
+  });
+
+  final router = GoRouter(
     initialLocation: '/',
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
+      final authState = ref.read(authControllerProvider);
       final loc = state.matchedLocation;
       final protected = loc == '/addresses' ||
           loc == '/checkout' ||
@@ -66,6 +79,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  ref.onDispose(router.dispose);
+  return router;
 });
 
 class MainShellScreen extends ConsumerStatefulWidget {

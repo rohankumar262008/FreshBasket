@@ -1,10 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freshbasket_customer/app.dart';
 import 'package:freshbasket_customer/core/config/app_config.dart';
+import 'package:freshbasket_customer/core/network/api_exception.dart';
+import 'package:freshbasket_customer/core/router/app_router.dart';
 import 'package:freshbasket_customer/core/utils/money_formatter.dart';
+import 'package:freshbasket_customer/features/auth/domain/auth_models.dart';
 import 'package:freshbasket_customer/features/auth/presentation/auth_controller.dart';
+import 'package:freshbasket_customer/features/profile/data/profile_repository.dart';
+import 'package:freshbasket_customer/features/profile/presentation/addresses_screen.dart';
+import 'package:freshbasket_customer/features/profile/presentation/profile_controller.dart';
 import 'package:freshbasket_customer/features/cart/domain/cart_models.dart';
 import 'package:freshbasket_customer/features/catalog/domain/catalog_models.dart';
 import 'package:freshbasket_customer/features/catalog/presentation/catalog_controller.dart';
@@ -195,7 +203,7 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('FreshBasket Delivery'), findsOneWidget);
+    expect(find.text('FreshBasket'), findsOneWidget);
     expect(find.text('Fruits'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Organic Apples'),
@@ -293,4 +301,428 @@ void main() {
       'https://staging-api.freshbasket.example/api/v1',
     );
   });
+
+  test('appRouterProvider stays stable when AuthState isBusy or error changes', () {
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_TestAuthController.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final routerBefore = container.read(appRouterProvider);
+    final notifier = container.read(authControllerProvider.notifier) as _TestAuthController;
+
+    notifier.emitState(const AuthState.unauthenticated().copyWith(isBusy: true));
+    final routerDuringBusy = container.read(appRouterProvider);
+    expect(identical(routerBefore, routerDuringBusy), isTrue);
+
+    notifier.emitState(const AuthState.unauthenticated(errorMessage: 'Some error'));
+    final routerAfterError = container.read(appRouterProvider);
+    expect(identical(routerBefore, routerAfterError), isTrue);
+  });
+
+  testWidgets('Home header shows FreshBasket and Send OTP keeps LoginScreen mounted for OTP entry',
+      (tester) async {
+    const fakeFeed = HomeFeedData(
+      categories: [],
+      featuredProducts: [],
+      popularProducts: [],
+      latestProducts: [],
+    );
+    final otpCompleter = Completer<OtpRequestResult>();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(() => _OtpFlowTestAuthController(otpCompleter)),
+          catalogControllerProvider.overrideWith(_TestCatalogController.new),
+          homeFeedProvider.overrideWith((ref) async => fakeFeed),
+        ],
+        child: const FreshBasketApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('FreshBasket'), findsOneWidget);
+    expect(find.text('FreshBasket Delivery'), findsNothing);
+
+    // Navigate to LoginScreen via header tap
+    await tester.tap(find.text('Tap to sign in & set delivery address'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send OTP'), findsOneWidget);
+
+    // Enter a synthetic 10-digit input and tap Send OTP
+    await tester.enterText(find.byType(TextFormField).first, '9000000001');
+    await tester.tap(find.text('Send OTP'));
+    await tester.pump();
+
+    // While isBusy == true, LoginScreen must remain mounted (not reset to Home)
+    expect(find.text('Welcome to FreshBasket'), findsOneWidget);
+
+    // Complete OTP request -> OTP entry UI is displayed on LoginScreen
+    otpCompleter.complete(
+      const OtpRequestResult(
+        phone: '+919000000001',
+        expiresInSeconds: 300,
+        resendAfterSeconds: 60,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Verify & Continue'), findsOneWidget);
+    expect(find.text('6-Digit OTP'), findsOneWidget);
+
+    // Protected route redirects to /login when unauthenticated, then back after auth change
+    final router = ProviderScope.containerOf(
+      tester.element(find.byType(FreshBasketApp)),
+    ).read(appRouterProvider);
+    router.go('/addresses');
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome to FreshBasket'), findsOneWidget);
+  });
+
+  testWidgets('AddressesScreen opens, uses current location, edits fields, saves, and handles mid-flight close safely',
+      (tester) async {
+    final fakeRepo = _FakeProfileRepository();
+    var fetcherCalls = 0;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          profileRepositoryProvider.overrideWithValue(fakeRepo),
+          addressesProvider.overrideWith((ref) async => const []),
+          currentLocationFetcherProvider.overrideWithValue(() async {
+            fetcherCalls += 1;
+            if (fetcherCalls == 1) {
+              return (lat: 12.971600, lng: 77.594600);
+            }
+            throw const LocationFetchException('Location permission denied; enter address manually.');
+          }),
+        ],
+        child: const MaterialApp(home: AddressesScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open Add Address sheet and close it without saving -> no disposed controller / GlobalKey errors
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Use Current Location (Optional)'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AddAddressFormSheet))).pop();
+    await tester.pumpAndSettle();
+
+    // Reopen sheet, tap Use Current Location, edit fields, and save
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+    expect(find.text('12.971600'), findsOneWidget);
+    expect(find.text('77.594600'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Recipient Name'), 'Test User');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9000000001');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'House / Flat / Street (Line 1)'),
+      '101 Main St',
+    );
+    await tester.enterText(find.widgetWithText(TextFormField, 'City'), 'Bengaluru');
+    await tester.enterText(find.widgetWithText(TextFormField, 'State'), 'Karnataka');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Postal Code'), '560001');
+
+    await tester.ensureVisible(find.text('Save Address'));
+    await tester.tap(find.text('Save Address'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.savedCount, 1);
+    expect(fakeRepo.lastSavedLocation?.lat, 12.9716);
+
+    // Reopen and verify permission-denied graceful fallback + safe disposal
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Location permission denied; enter address manually.'), findsOneWidget);
+  });
+
+  testWidgets('Reverse geocoding populates readable address fields, allows editing, and handles incomplete/error fallbacks',
+      (tester) async {
+    var mode = 'complete';
+    final fakeRepo = _FakeProfileRepository(
+      onReverseGeocode: (lat, lng) async {
+        if (mode == 'complete') {
+          return ReverseGeocodeResult(
+            formattedAddress: '12, Indiranagar 100 Feet Rd, Bengaluru',
+            line1: '12, Indiranagar 100 Feet Rd',
+            line2: 'HAL 2nd Stage',
+            landmark: 'Metro Station',
+            city: 'Bengaluru',
+            state: 'Karnataka',
+            postalCode: '560038',
+            lat: lat,
+            lng: lng,
+            attribution: '© OpenStreetMap contributors',
+          );
+        }
+        if (mode == 'rate_limit') {
+          throw const ApiException(
+            message: 'Geocoding rate limit reached',
+            statusCode: 429,
+            code: 'GEOCODING_RATE_LIMITED',
+          );
+        }
+        if (mode == 'incomplete') {
+          return ReverseGeocodeResult(
+            line1: '',
+            line2: 'HAL 2nd Stage',
+            city: 'Bengaluru',
+            state: '',
+            postalCode: '',
+            lat: lat,
+            lng: lng,
+          );
+        }
+        throw const ApiException(
+          message: 'Maps geocoding is not configured on this server',
+          statusCode: 503,
+          code: 'MAPS_NOT_CONFIGURED',
+        );
+      },
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          profileRepositoryProvider.overrideWithValue(fakeRepo),
+          addressesProvider.overrideWith((ref) async => const []),
+          currentLocationFetcherProvider.overrideWithValue(
+            () async => (lat: 12.978400, lng: 77.640800),
+          ),
+        ],
+        child: const MaterialApp(home: AddressesScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Complete reverse geocode populates all fields & allows user edit before save
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('12, Indiranagar 100 Feet Rd'), findsOneWidget);
+    expect(find.text('HAL 2nd Stage'), findsOneWidget);
+    expect(find.text('Metro Station'), findsOneWidget);
+    expect(find.text('Bengaluru'), findsOneWidget);
+    expect(find.text('Karnataka'), findsOneWidget);
+    expect(find.text('560038'), findsOneWidget);
+    expect(find.text('12.978400'), findsOneWidget);
+    expect(find.text('77.640800'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Recipient Name'), 'Asha');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9876543210');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'House / Flat / Street (Line 1)'),
+      'Flat 4B, 12 Indiranagar',
+    );
+    await tester.ensureVisible(find.text('Save Address'));
+    await tester.tap(find.text('Save Address'));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.savedCount, 1);
+    expect(fakeRepo.lastSavedLine1, 'Flat 4B, 12 Indiranagar');
+
+    // 2. Incomplete reverse geocode shows partial-fill guidance
+    mode = 'incomplete';
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Address partially filled from location. Please complete any missing fields.'),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(find.byType(AddAddressFormSheet))).pop();
+    await tester.pumpAndSettle();
+
+    // 3. MAPS_NOT_CONFIGURED preserves coordinates and shows manual fallback
+    mode = 'error';
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+    expect(find.text('12.978400'), findsOneWidget);
+    expect(find.text('77.640800'), findsOneWidget);
+    expect(
+      find.text('Coordinates pinned; address lookup unavailable. Enter address details manually.'),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(find.byType(AddAddressFormSheet))).pop();
+    await tester.pumpAndSettle();
+
+    // 4. Rate limit (429) preserves coordinates and shows manual fallback
+    mode = 'rate_limit';
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+    expect(find.text('12.978400'), findsOneWidget);
+    expect(find.text('77.640800'), findsOneWidget);
+    expect(
+      find.text('Coordinates pinned; address lookup is busy. Enter address details manually.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Reverse geocoding asks confirmation before overwriting manually entered address fields',
+      (tester) async {
+    final fakeRepo = _FakeProfileRepository(
+      onReverseGeocode: (lat, lng) async => ReverseGeocodeResult(
+        line1: 'Detected Street 99',
+        line2: 'Detected Colony',
+        city: 'Detected City',
+        state: 'Karnataka',
+        postalCode: '560002',
+        lat: lat,
+        lng: lng,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          profileRepositoryProvider.overrideWithValue(fakeRepo),
+          addressesProvider.overrideWith((ref) async => const []),
+          currentLocationFetcherProvider.overrideWithValue(
+            () async => (lat: 12.971600, lng: 77.594600),
+          ),
+        ],
+        child: const MaterialApp(home: AddressesScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add Address').first);
+    await tester.pumpAndSettle();
+
+    // Enter manual line1 while leaving line2/city/state/postal empty
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'House / Flat / Street (Line 1)'),
+      'My Custom House 7',
+    );
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+
+    // Confirmation dialog appears; choose Keep Existing
+    expect(find.text('Replace existing address?'), findsOneWidget);
+    await tester.tap(find.text('Keep Existing'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('My Custom House 7'), findsOneWidget);
+    expect(find.text('Detected Street 99'), findsNothing);
+    expect(find.text('Detected Colony'), findsOneWidget);
+    expect(find.text('Detected City'), findsOneWidget);
+
+    // Tap Use Current Location again and choose Replace
+    await tester.ensureVisible(find.text('Use Current Location (Optional)'));
+    await tester.tap(find.text('Use Current Location (Optional)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Replace existing address?'), findsOneWidget);
+    await tester.tap(find.text('Replace'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Detected Street 99'), findsOneWidget);
+    expect(find.text('My Custom House 7'), findsNothing);
+  });
+}
+
+class _FakeProfileRepository implements ProfileRepository {
+  _FakeProfileRepository({this.onReverseGeocode});
+
+  final Future<ReverseGeocodeResult> Function(double lat, double lng)? onReverseGeocode;
+  int savedCount = 0;
+  AddressLocation? lastSavedLocation;
+  String? lastSavedLine1;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<List<CustomerAddress>> listAddresses() async => const [];
+
+  @override
+  Future<ReverseGeocodeResult> reverseGeocode({
+    required double lat,
+    required double lng,
+  }) async {
+    if (onReverseGeocode != null) {
+      return onReverseGeocode!(lat, lng);
+    }
+    return ReverseGeocodeResult(lat: lat, lng: lng);
+  }
+
+  @override
+  Future<CustomerAddress> createAddress({
+    required String label,
+    required String recipientName,
+    required String phone,
+    required String line1,
+    String line2 = '',
+    String landmark = '',
+    required String city,
+    required String state,
+    required String postalCode,
+    AddressLocation? location,
+    bool isDefault = false,
+  }) async {
+    savedCount += 1;
+    lastSavedLocation = location;
+    lastSavedLine1 = line1;
+    return CustomerAddress(
+      id: 'addr1',
+      label: label,
+      recipientName: recipientName,
+      phone: phone,
+      line1: line1,
+      line2: line2,
+      landmark: landmark,
+      city: city,
+      state: state,
+      postalCode: postalCode,
+      location: location,
+      isDefault: isDefault,
+    );
+  }
+}
+
+class _OtpFlowTestAuthController extends AuthController {
+  _OtpFlowTestAuthController(this._completer);
+
+  final Completer<OtpRequestResult> _completer;
+
+  @override
+  AuthState build() => const AuthState.unauthenticated();
+
+  @override
+  Future<OtpRequestResult> requestOtp(String phone) async {
+    state = state.copyWith(isBusy: true, clearError: true);
+    final res = await _completer.future;
+    state = state.copyWith(isBusy: false);
+    return res;
+  }
+}
+
+extension on _TestAuthController {
+  void emitState(AuthState next) {
+    state = next;
+  }
 }

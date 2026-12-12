@@ -76,7 +76,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'FreshBasket Delivery',
+                      'FreshBasket',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                     ),
                     Text(

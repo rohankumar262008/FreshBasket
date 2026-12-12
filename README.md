@@ -55,3 +55,12 @@ flutter pub get
 flutter test
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000/api/v1 --dart-define=ENV=dev
 ```
+
+## Geocoding Configuration & Public Nominatim Notice
+
+- **Default**: `GEOCODING_PROVIDER=disabled` (address entry works manually without external APIs).
+- **Development / Low-Volume Reverse Geocoding (`GEOCODING_PROVIDER=nominatim`)**:
+  - Set `NOMINATIM_USER_AGENT` to your real application name and contact email or URL (e.g., `FreshBasket/1.0 (+https://yourdomain.com; support@yourdomain.com)`). Placeholder domains/emails are rejected.
+  - Public OpenStreetMap Nominatim (`https://nominatim.openstreetmap.org`) is **not production-ready for commercial traffic**: it is capped at **1 request/second globally** across all users, has no SLA, and prohibits autocomplete or bulk geocoding.
+  - **Privacy**: Only GPS coordinates (`lat`, `lng`) are sent to the external geocoding provider; customer identity, phone, email, order details, and auth tokens are never transmitted.
+  - **Future Migration**: Switch `GEOCODING_PROVIDER` to a self-hosted Nominatim/Photon server or a commercial SLA provider (LocationIQ, Geoapify, Mappls, or Google Maps) without updating the Flutter apps.

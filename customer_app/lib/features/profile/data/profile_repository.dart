@@ -103,4 +103,20 @@ class ProfileRepository {
       throw ApiException.fromDioException(err);
     }
   }
+
+  Future<ReverseGeocodeResult> reverseGeocode({
+    required double lat,
+    required double lng,
+  }) async {
+    try {
+      final res = await _client.dio.get(
+        ApiEndpoints.mapsReverseGeocode,
+        queryParameters: {'lat': lat, 'lng': lng},
+      );
+      final data = (res.data?['data'] as Map<String, dynamic>?) ?? const {};
+      return ReverseGeocodeResult.fromJson(data);
+    } on DioException catch (err) {
+      throw ApiException.fromDioException(err);
+    }
+  }
 }

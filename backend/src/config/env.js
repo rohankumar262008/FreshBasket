@@ -65,7 +65,15 @@ const envSchema = z
     RAZORPAY_KEY_SECRET: z.string().trim().optional().default(''),
     RAZORPAY_WEBHOOK_SECRET: z.string().trim().optional().default(''),
     FIREBASE_SERVICE_ACCOUNT_PATH: z.string().trim().optional().default(''),
-    GOOGLE_MAPS_GEOCODING_API_KEY: z.string().trim().optional().default('')
+    GOOGLE_MAPS_GEOCODING_API_KEY: z.string().trim().optional().default(''),
+    GEOCODING_PROVIDER: z.enum(['disabled', 'nominatim', 'google']).optional(),
+    NOMINATIM_BASE_URL: z.string().trim().url().default('https://nominatim.openstreetmap.org'),
+    NOMINATIM_USER_AGENT: z.string().trim().optional().default(''),
+    NOMINATIM_MIN_INTERVAL_MS: z.coerce.number().int().min(1000).max(10000).default(1000),
+    NOMINATIM_MAX_QUEUE_WAIT_MS: z.coerce.number().int().min(1000).max(30000).default(5000),
+    NOMINATIM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(15000).default(5000),
+    GEOCODING_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).max(86400).default(86400),
+    GEOCODING_CACHE_MAX_ENTRIES: z.coerce.number().int().min(0).max(10000).default(2000)
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV !== 'test' && !data.MONGODB_URI) {
@@ -114,6 +122,29 @@ const envSchema = z
           code: 'custom',
           path: ['OTP_MODE'],
           message: 'OTP_MODE=console is forbidden in production'
+        });
+      }
+    }
+
+    if (data.GEOCODING_PROVIDER === 'nominatim') {
+      const ua = data.NOMINATIM_USER_AGENT || '';
+      const hasContact = ua.includes('@') || ua.includes('https://') || ua.includes('http://');
+      const placeholderPatterns = [
+        'example.com',
+        'example.org',
+        'placeholder',
+        'changeme',
+        'your-email',
+        'your-domain',
+        'replace_with_'
+      ];
+      const hasPlaceholder = placeholderPatterns.some((p) => ua.toLowerCase().includes(p));
+      if (ua.length < 10 || !hasContact || hasPlaceholder) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['NOMINATIM_USER_AGENT'],
+          message:
+            'NOMINATIM_USER_AGENT must be set with a real application name and contact email/URL (no placeholders) when GEOCODING_PROVIDER=nominatim'
         });
       }
     }

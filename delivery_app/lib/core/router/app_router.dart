@@ -11,12 +11,26 @@ import '../../features/deliveries/presentation/order_detail_screen.dart';
 import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 
-final routerProvider = Provider<GoRouter>((ref) {
-  final auth = ref.watch(authControllerProvider);
+class _DeliveryRouterRefreshNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
 
-  return GoRouter(
+final routerProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = _DeliveryRouterRefreshNotifier();
+  ref.onDispose(refreshNotifier.dispose);
+
+  ref.listen<AuthState>(authControllerProvider, (prev, next) {
+    if (prev?.isInitialized != next.isInitialized ||
+        prev?.isAuthenticated != next.isAuthenticated) {
+      refreshNotifier.notify();
+    }
+  });
+
+  final router = GoRouter(
     initialLocation: '/home',
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
+      final auth = ref.read(authControllerProvider);
       if (!auth.isInitialized) return null;
       final loggingIn = state.matchedLocation == '/login';
       if (!auth.isAuthenticated && !loggingIn) return '/login';
@@ -79,6 +93,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  ref.onDispose(router.dispose);
+  return router;
 });
 
 class _DeliveryShell extends StatelessWidget {

@@ -63,3 +63,55 @@ class CustomerAddress {
     );
   }
 }
+
+class ReverseGeocodeResult {
+  final String formattedAddress;
+  final String line1;
+  final String line2;
+  final String landmark;
+  final String city;
+  final String state;
+  final String postalCode;
+  final double lat;
+  final double lng;
+  final String attribution;
+
+  const ReverseGeocodeResult({
+    this.formattedAddress = '',
+    this.line1 = '',
+    this.line2 = '',
+    this.landmark = '',
+    this.city = '',
+    this.state = '',
+    this.postalCode = '',
+    required this.lat,
+    required this.lng,
+    this.attribution = '',
+  });
+
+  bool get isIncomplete =>
+      line1.isEmpty || city.isEmpty || state.isEmpty || postalCode.isEmpty;
+
+  bool get hasAnyReadableField =>
+      line1.isNotEmpty ||
+      line2.isNotEmpty ||
+      landmark.isNotEmpty ||
+      city.isNotEmpty ||
+      state.isNotEmpty ||
+      postalCode.isNotEmpty;
+
+  factory ReverseGeocodeResult.fromJson(Map<String, dynamic> json) {
+    return ReverseGeocodeResult(
+      formattedAddress: (json['formattedAddress'] as String?) ?? '',
+      line1: ((json['line1'] as String?) ?? '').trim(),
+      line2: ((json['line2'] as String?) ?? '').trim(),
+      landmark: ((json['landmark'] as String?) ?? '').trim(),
+      city: ((json['city'] as String?) ?? '').trim(),
+      state: ((json['state'] as String?) ?? '').trim(),
+      postalCode: ((json['postalCode'] as String?) ?? '').trim(),
+      lat: ((json['lat'] as num?) ?? 0).toDouble(),
+      lng: ((json['lng'] as num?) ?? 0).toDouble(),
+      attribution: ((json['attribution'] as String?) ?? '').trim(),
+    );
+  }
+}

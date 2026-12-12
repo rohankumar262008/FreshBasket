@@ -280,5 +280,264 @@ describe('Phase 8 — FCM Outbox, Cloudinary Signed Verification, Location Priva
       .set('Authorization', `Bearer ${customerToken}`);
     expect(geocodeRes.status).toBe(503);
     expect(geocodeRes.body.error.code).toBe('MAPS_NOT_CONFIGURED');
+
+    // Maps reverse-geocode without GOOGLE_MAPS_GEOCODING_API_KEY returns 503 MAPS_NOT_CONFIGURED
+    const reverseUnconfigured = await request(app)
+      .get('/api/v1/maps/reverse-geocode?lat=12.9716&lng=77.5946')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(reverseUnconfigured.status).toBe(503);
+    expect(reverseUnconfigured.body.error.code).toBe('MAPS_NOT_CONFIGURED');
+  });
+
+  test('Maps reverse-geocode parses Indian address components and ignores establishment landmarks', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 'OK',
+        results: [
+          {
+            place_id: 'place_in_1',
+            formatted_address: '12, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India',
+            address_components: [
+              { long_name: '12', short_name: '12', types: ['street_number'] },
+              { long_name: 'Indiranagar 100 Feet Rd', short_name: '100 Feet Rd', types: ['route'] },
+              { long_name: 'HAL 2nd Stage', short_name: 'HAL 2nd Stage', types: ['sublocality_level_1', 'sublocality'] },
+              { long_name: 'Nearby Coffee Shop', short_name: 'Coffee Shop', types: ['establishment', 'point_of_interest'] },
+              { long_name: 'Bengaluru East', short_name: 'Bengaluru East', types: ['administrative_area_level_3'] },
+              { long_name: 'Karnataka', short_name: 'KA', types: ['administrative_area_level_1'] },
+              { long_name: '560038', short_name: '560038', types: ['postal_code'] }
+            ]
+          }
+        ]
+      })
+    });
+
+    const appWithMaps = createApp({
+      ...env,
+      GOOGLE_MAPS_GEOCODING_API_KEY: 'test-maps-key-for-unit-test'
+    });
+    try {
+      const res = await request(appWithMaps)
+        .get('/api/v1/maps/reverse-geocode?lat=12.9784&lng=77.6408')
+        .set('Authorization', `Bearer ${customerToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        formattedAddress: '12, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India',
+        line1: '12, Indiranagar 100 Feet Rd',
+        line2: 'HAL 2nd Stage',
+        landmark: '',
+        city: 'Bengaluru East',
+        state: 'Karnataka',
+        postalCode: '560038',
+        lat: 12.9784,
+        lng: 77.6408
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test('env validation rejects missing or placeholder NOMINATIM_USER_AGENT when GEOCODING_PROVIDER=nominatim', () => {
+    expect(() =>
+      loadEnv(
+        {
+          ...process.env,
+          GEOCODING_PROVIDER: 'nominatim',
+          NOMINATIM_USER_AGENT: 'FreshBasket/1.0 (https://example.com)'
+        },
+        { loadDotenv: false, forceReload: false }
+      )
+    ).toThrow(/NOMINATIM_USER_AGENT/);
+
+    expect(() =>
+      loadEnv(
+        {
+          ...process.env,
+          GEOCODING_PROVIDER: 'nominatim',
+          NOMINATIM_USER_AGENT: ''
+        },
+        { loadDotenv: false, forceReload: false }
+      )
+    ).toThrow(/NOMINATIM_USER_AGENT/);
+
+    const valid = loadEnv(
+      {
+        ...process.env,
+        GEOCODING_PROVIDER: 'nominatim',
+        NOMINATIM_USER_AGENT: 'FreshBasketDev/1.0 (+https://freshbasket.local; ops@freshbasket.local)'
+      },
+      { loadDotenv: false, forceReload: false }
+    );
+    expect(valid.GEOCODING_PROVIDER).toBe('nominatim');
+  });
+
+  test('Nominatim provider maps Indian address, sends only coordinates + User-Agent, caches, and rate-limits globally', async () => {
+    const callTimestamps = [];
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      callTimestamps.push(Date.now());
+      expect(String(url)).toContain('nominatim.openstreetmap.org/reverse');
+      expect(String(url)).not.toContain(customerId);
+      expect(init.headers['User-Agent']).toBe(
+        'FreshBasketDev/1.0 (+https://freshbasket.local; ops@freshbasket.local)'
+      );
+      expect(init.headers.Authorization).toBeUndefined();
+
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          display_name: '42, MG Road, Shivaji Nagar, Bengaluru, Karnataka 560001, India',
+          address: {
+            house_number: '42',
+            road: 'MG Road',
+            suburb: 'Shivaji Nagar',
+            town: 'Bengaluru',
+            state: 'Karnataka',
+            postcode: '560001'
+          }
+        })
+      };
+    });
+
+    const appNominatim = createApp({
+      ...env,
+      GEOCODING_PROVIDER: 'nominatim',
+      NOMINATIM_BASE_URL: 'https://nominatim.openstreetmap.org',
+      NOMINATIM_USER_AGENT: 'FreshBasketDev/1.0 (+https://freshbasket.local; ops@freshbasket.local)',
+      NOMINATIM_MIN_INTERVAL_MS: 1000,
+      NOMINATIM_MAX_QUEUE_WAIT_MS: 5000,
+      NOMINATIM_TIMEOUT_MS: 5000,
+      GEOCODING_CACHE_TTL_SECONDS: 3600,
+      GEOCODING_CACHE_MAX_ENTRIES: 100
+    });
+
+    try {
+      // 1. First lookup populates response + attribution
+      const res1 = await request(appNominatim)
+        .get('/api/v1/maps/reverse-geocode?lat=12.971601&lng=77.594601')
+        .set('Authorization', `Bearer ${customerToken}`);
+
+      expect(res1.status).toBe(200);
+      expect(res1.body.data).toMatchObject({
+        line1: '42, MG Road',
+        line2: 'Shivaji Nagar',
+        landmark: '',
+        city: 'Bengaluru',
+        state: 'Karnataka',
+        postalCode: '560001',
+        attribution: '© OpenStreetMap contributors'
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Second lookup within 5-decimal grid hits cache (fetch not called again)
+      const resCached = await request(appNominatim)
+        .get('/api/v1/maps/reverse-geocode?lat=12.971604&lng=77.594604')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(resCached.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 3. Two distinct uncached coordinates concurrently -> serialized >= ~900ms apart
+      const [rA, rB] = await Promise.all([
+        request(appNominatim)
+          .get('/api/v1/maps/reverse-geocode?lat=13.0010&lng=77.6010')
+          .set('Authorization', `Bearer ${customerToken}`),
+        request(appNominatim)
+          .get('/api/v1/maps/reverse-geocode?lat=13.0020&lng=77.6020')
+          .set('Authorization', `Bearer ${customerToken}`)
+      ]);
+      expect(rA.status).toBe(200);
+      expect(rB.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(callTimestamps[2] - callTimestamps[1]).toBeGreaterThanOrEqual(850);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test('Nominatim provider handles timeout, 403, 429, 5xx, and queue overflow cleanly', async () => {
+    let mode = '429';
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async () => {
+      if (mode === 'timeout') {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      if (mode === '403') {
+        return { ok: false, status: 403, json: async () => ({}) };
+      }
+      if (mode === '429') {
+        return { ok: false, status: 429, json: async () => ({}) };
+      }
+      if (mode === '500') {
+        return { ok: false, status: 502, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ display_name: 'OK', address: { city: 'Bengaluru' } })
+      };
+    });
+
+    const appNominatim = createApp({
+      ...env,
+      GEOCODING_PROVIDER: 'nominatim',
+      NOMINATIM_BASE_URL: 'https://nominatim.openstreetmap.org',
+      NOMINATIM_USER_AGENT: 'FreshBasketDev/1.0 (+https://freshbasket.local; ops@freshbasket.local)',
+      NOMINATIM_MIN_INTERVAL_MS: 1000,
+      NOMINATIM_MAX_QUEUE_WAIT_MS: 1200,
+      NOMINATIM_TIMEOUT_MS: 1000,
+      GEOCODING_CACHE_TTL_SECONDS: 0,
+      GEOCODING_CACHE_MAX_ENTRIES: 0
+    });
+
+    try {
+      mode = '429';
+      const r429 = await request(appNominatim)
+        .get('/api/v1/maps/reverse-geocode?lat=12.91&lng=77.51')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(r429.status).toBe(429);
+      expect(r429.body.error.code).toBe('GEOCODING_RATE_LIMITED');
+
+      mode = '403';
+      const r403 = await request(appNominatim)
+        .get('/api/v1/maps/reverse-geocode?lat=12.92&lng=77.52')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(r403.status).toBe(503);
+      expect(r403.body.error.code).toBe('GEOCODING_UNAVAILABLE');
+
+      mode = '500';
+      const r500 = await request(appNominatim)
+        .get('/api/v1/maps/reverse-geocode?lat=12.93&lng=77.53')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(r500.status).toBe(503);
+      expect(r500.body.error.code).toBe('GEOCODING_UNAVAILABLE');
+
+      mode = 'timeout';
+      const rTimeout = await request(appNominatim)
+        .get('/api/v1/maps/reverse-geocode?lat=12.94&lng=77.54')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(rTimeout.status).toBe(503);
+      expect(rTimeout.body.error.code).toBe('GEOCODING_UNAVAILABLE');
+
+      // Queue overflow: 3 concurrent calls with minIntervalMs=1000 and maxQueueWaitMs=1200 -> 3rd rejects fast with 429
+      mode = 'ok';
+      const burst = await Promise.all([
+        request(appNominatim)
+          .get('/api/v1/maps/reverse-geocode?lat=12.95&lng=77.55')
+          .set('Authorization', `Bearer ${customerToken}`),
+        request(appNominatim)
+          .get('/api/v1/maps/reverse-geocode?lat=12.96&lng=77.56')
+          .set('Authorization', `Bearer ${customerToken}`),
+        request(appNominatim)
+          .get('/api/v1/maps/reverse-geocode?lat=12.97&lng=77.57')
+          .set('Authorization', `Bearer ${customerToken}`)
+      ]);
+      expect(burst.some((r) => r.status === 429 && r.body.error.code === 'GEOCODING_RATE_LIMITED')).toBe(
+        true
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

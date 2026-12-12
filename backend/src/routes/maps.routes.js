@@ -3,7 +3,7 @@ const { z } = require('zod');
 const { createAuthenticateMiddleware, authorize } = require('../middlewares/auth');
 const { validate } = require('../middlewares/validate');
 const { sendSuccess } = require('../utils/ApiResponse');
-const { ApiError } = require('../utils/ApiError');
+const { createGeocodingService } = require('../services/geocoding.service');
 
 const geocodeSchema = {
   query: z.object({
@@ -21,70 +21,35 @@ const reverseGeocodeSchema = {
 function createMapsRouter(env) {
   const router = express.Router();
   const authenticate = createAuthenticateMiddleware(env);
+  const geocodingService = createGeocodingService(env);
 
   router.use(authenticate, authorize('customer', 'admin'));
 
   router.get('/geocode', validate(geocodeSchema), async (req, res) => {
-    const apiKey = env.GOOGLE_MAPS_GEOCODING_API_KEY;
-    if (!apiKey) {
-      throw new ApiError(503, 'Google Maps Geocoding is not configured; use manual address entry', {
-        code: 'MAPS_NOT_CONFIGURED'
-      });
-    }
-
     const { address } = req.validatedQuery;
-    const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
-      address
-    )}&key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(url);
-    const payload = await response.json();
-    const first = payload?.results?.[0];
-    if (!first) {
-      throw ApiError.notFound('No matching location found for address', 'GEOCODE_NOT_FOUND');
-    }
+    const data = await geocodingService.geocode(address);
 
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Address geocoded',
-      data: {
-        formattedAddress: first.formatted_address,
-        lat: first.geometry?.location?.lat,
-        lng: first.geometry?.location?.lng
-      }
+      data
     });
   });
 
   router.get('/reverse-geocode', validate(reverseGeocodeSchema), async (req, res) => {
-    const apiKey = env.GOOGLE_MAPS_GEOCODING_API_KEY;
-    if (!apiKey) {
-      throw new ApiError(503, 'Google Maps Geocoding is not configured; use manual address entry', {
-        code: 'MAPS_NOT_CONFIGURED'
-      });
-    }
-
     const { lat, lng } = req.validatedQuery;
-    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(
-      apiKey
-    )}`;
-    const response = await fetch(url);
-    const payload = await response.json();
-    const first = payload?.results?.[0];
-    if (!first) {
-      throw ApiError.notFound('No address found for coordinates', 'REVERSE_GEOCODE_NOT_FOUND');
-    }
+    const data = await geocodingService.reverseGeocode(lat, lng);
 
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Coordinates reverse-geocoded',
-      data: {
-        formattedAddress: first.formatted_address,
-        lat,
-        lng
-      }
+      data
     });
   });
 
   return router;
 }
 
-module.exports = { createMapsRouter };
+module.exports = {
+  createMapsRouter
+};

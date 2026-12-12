@@ -244,3 +244,21 @@ All `/admin/*` endpoints require `admin` role (`authenticate` + `authorize('admi
 | `POST` | `/admin/delivery-partners/:id/payouts` | Process partner payout (`{ amountPaise, settlementIds, payoutRef, method?, idempotencyKey? }`). Validates ownership, `PENDING_PAYOUT` status, and exact `amountPaise` sum inside a transaction + `AuditLog`. |
 | `POST` | `/admin/notifications/broadcast` | Send `Notification` (`ALL`, `ROLE`, or `USER`) + push notification dispatch (logged in `AuditLog`). |
 | `GET/PATCH` | `/admin/settings` | Manage `StoreSettings` (integer-paise delivery fee, free delivery threshold, tax rate bps, reservation TTL minutes, support contact) (logged in `AuditLog`). |
+
+---
+
+## 11. Geocoding & Location Lookup (`/maps`)
+
+| Method | Path | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/maps/geocode?address=...` | `customer` / `admin` | Forward geocode an address via the configured backend provider (`GEOCODING_PROVIDER`). Returns `{ formattedAddress, lat, lng, attribution }`. |
+| `GET` | `/maps/reverse-geocode?lat=...&lng=...` | `customer` / `admin` | Reverse geocode GPS coordinates via the configured backend provider (`disabled`, `nominatim`, or `google`). Returns `{ formattedAddress, line1, line2, landmark, city, state, postalCode, lat, lng, attribution }`. |
+
+### Geocoding Privacy, Rate Limits & Provider Policy
+- **Backend-only client**: Mobile and web clients never call OpenStreetMap Nominatim or Google Maps Geocoding directly. Switching `GEOCODING_PROVIDER` requires no Flutter app update.
+- **Privacy**: Only coordinates (`lat`, `lng`) or address query strings are sent to the configured external geocoding provider. Customer identity, phone, email, order details, and auth tokens are never transmitted.
+- **Public Nominatim restrictions**:
+  - Allowed **only for development, testing, and low-volume user-triggered lookups** (no autocomplete, no bulk/systematic geocoding).
+  - Enforces a **global 1 request/second** serialized queue across all users, coordinate-grid caching (`lat.toFixed(5),lng.toFixed(5)`), and a required real `NOMINATIM_USER_AGENT` (placeholders are rejected).
+  - Customer UI must display `© OpenStreetMap contributors` attribution and preserve manual address entry if `429 GEOCODING_RATE_LIMITED`, `503 GEOCODING_UNAVAILABLE`, or `503 MAPS_NOT_CONFIGURED` occurs.
+  - **Future production migration**: Before scaling commercial traffic or multi-instance deployments, switch `GEOCODING_PROVIDER` to a self-hosted Nominatim/Photon instance or a commercial SLA-backed provider (e.g., LocationIQ, Geoapify, Mappls, or Google Maps).

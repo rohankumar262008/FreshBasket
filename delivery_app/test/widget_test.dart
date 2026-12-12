@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:freshbasket_delivery/core/config/app_config.dart';
+import 'package:freshbasket_delivery/core/router/app_router.dart';
 import 'package:freshbasket_delivery/core/utils/money_formatter.dart';
 import 'package:freshbasket_delivery/features/auth/domain/delivery_partner.dart';
 import 'package:freshbasket_delivery/features/auth/presentation/auth_controller.dart';
@@ -135,9 +136,32 @@ void main() {
       'https://staging-api.freshbasket.example/api/v1',
     );
   });
+
+  test('delivery routerProvider stays stable when isLoading or error changes', () {
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_FakeAuthController.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final r1 = container.read(routerProvider);
+    final notifier = container.read(authControllerProvider.notifier) as _FakeAuthController;
+    notifier.setRawState(const AuthState(isInitialized: true, isLoading: true));
+    final r2 = container.read(routerProvider);
+    expect(identical(r1, r2), isTrue);
+
+    notifier.setRawState(const AuthState(isInitialized: true, error: 'Bad credentials'));
+    final r3 = container.read(routerProvider);
+    expect(identical(r1, r3), isTrue);
+  });
 }
 
 class _FakeAuthController extends AuthController {
   @override
   AuthState build() => const AuthState(isInitialized: true);
+
+  void setRawState(AuthState next) {
+    state = next;
+  }
 }

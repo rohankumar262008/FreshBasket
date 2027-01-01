@@ -12,6 +12,9 @@ class ApiEndpoints {
   static const String me = '/auth/me';
 
   static const String userProfile = '/users/profile';
+  static const String userAvatarSignature = '/users/profile/avatar/signature';
+  static const String userAvatarVerify = '/users/profile/avatar/verify';
+  static const String userAvatar = '/users/profile/avatar';
   static const String userAddresses = '/users/addresses';
   static String userAddressById(String id) => '/users/addresses/$id';
 

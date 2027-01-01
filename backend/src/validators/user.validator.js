@@ -70,8 +70,23 @@ const deleteAddressSchema = {
   params: z.object(addressIdParamSchema)
 };
 
+const avatarSignatureSchema = {
+  body: z.object({
+    mimeType: z.string().trim().min(3).max(60),
+    fileSizeBytes: z.number().int().min(1)
+  })
+};
+
+const avatarVerifySchema = {
+  body: z.object({
+    publicId: z.string().trim().min(3).max(200)
+  })
+};
+
 module.exports = {
   updateProfileSchema,
+  avatarSignatureSchema,
+  avatarVerifySchema,
   registerFcmTokenSchema,
   createAddressSchema,
   updateAddressSchema,

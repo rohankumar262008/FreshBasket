@@ -15,6 +15,18 @@ class OrdersScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authControllerProvider);
+    if (auth.status == AuthStatus.unknown) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('My Orders', style: TextStyle(fontWeight: FontWeight.w800))),
+        body: auth.sessionRestoreFailed
+            ? AppErrorView(
+                message: auth.errorMessage ??
+                    'Unable to restore your session. Please check your connection and try again.',
+                onRetry: () => ref.read(authControllerProvider.notifier).restoreSession(),
+              )
+            : const AppLoadingView(message: 'Restoring your session...'),
+      );
+    }
     if (!auth.isAuthenticated) {
       return Scaffold(
         appBar: AppBar(title: const Text('My Orders', style: TextStyle(fontWeight: FontWeight.w800))),

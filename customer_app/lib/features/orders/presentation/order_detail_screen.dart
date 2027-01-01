@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money_formatter.dart';
 import '../../../shared/widgets/app_states.dart';
+import '../../auth/presentation/auth_controller.dart';
 import '../../cart/presentation/cart_controller.dart';
 import '../data/order_repository.dart';
+import '../data/razorpay_payment_service.dart';
+import '../domain/order_models.dart';
 import 'orders_controller.dart';
 
 class OrderDetailScreen extends ConsumerStatefulWidget {
@@ -18,6 +22,8 @@ class OrderDetailScreen extends ConsumerStatefulWidget {
 
 class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   bool _busy = false;
+  String? _paymentFeedback;
+  bool _paymentFeedbackIsError = false;
 
   Future<void> _cancelOrder() async {
     setState(() => _busy = true);
@@ -39,21 +45,42 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     }
   }
 
-  Future<void> _retryGatewayOrder() async {
-    setState(() => _busy = true);
+  Future<void> _completePayment(OrderModel order) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _paymentFeedback = null;
+      _paymentFeedbackIsError = false;
+    });
     try {
-      final gw = await ref.read(orderRepositoryProvider).createRazorpayOrder(widget.orderId);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Razorpay order ${gw.gatewayOrderId ?? 'ready'} (${MoneyFormatter.formatPaise(gw.amountPaise)})',
-            ),
-          ),
-        );
+      final user = ref.read(authControllerProvider).user;
+      final outcome = await ref.read(razorpayPaymentServiceProvider).payForOrder(
+            order: order,
+            customerName: user?.name,
+            customerPhone: user?.phone,
+            customerEmail: user?.email,
+          );
+
+      if (outcome.isVerified) {
+        await ref.read(cartControllerProvider.notifier).loadCart();
       }
+      ref.invalidate(orderDetailProvider(widget.orderId));
+      ref.invalidate(ordersListProvider);
+
+      if (!mounted) return;
+      setState(() {
+        _paymentFeedback = outcome.message;
+        _paymentFeedbackIsError = !outcome.isVerified;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(outcome.message)),
+      );
     } catch (e) {
       if (mounted) {
+        setState(() {
+          _paymentFeedback = e.toString();
+          _paymentFeedbackIsError = true;
+        });
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     } finally {
@@ -99,6 +126,22 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     }
   }
 
+  String _formatReservationText(DateTime expiresAt) {
+    final local = expiresAt.toLocal();
+    final now = DateTime.now();
+    final diff = local.difference(now);
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    if (diff.isNegative) {
+      return 'Reservation expired at $hh:$mm. Please reorder if payment cannot be completed.';
+    }
+    final mins = diff.inMinutes;
+    if (mins >= 1) {
+      return 'Items reserved for ~$mins min (until $hh:$mm).';
+    }
+    return 'Items reserved for less than a minute (until $hh:$mm).';
+  }
+
   @override
   Widget build(BuildContext context) {
     final orderAsync = ref.watch(orderDetailProvider(widget.orderId));
@@ -124,7 +167,10 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(order.orderNumber, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                          Text(
+                            order.orderNumber,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                          ),
                           Chip(
                             backgroundColor: AppColors.primarySoft,
                             label: Text(
@@ -151,6 +197,79 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                   ),
                 ),
               ),
+              if (_paymentFeedback != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  color: _paymentFeedbackIsError ? const Color(0xFFFEF2F2) : AppColors.primarySoft,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _paymentFeedbackIsError ? Icons.info_outline : Icons.check_circle_outline,
+                          color: _paymentFeedbackIsError ? AppColors.error : AppColors.primaryDark,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _paymentFeedback!,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: _paymentFeedbackIsError
+                                  ? AppColors.error
+                                  : AppColors.primaryDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (order.needsPayment) ...[
+                const SizedBox(height: 12),
+                Card(
+                  color: const Color(0xFFFFFBEB),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.schedule, color: Color(0xFFB45309)),
+                            SizedBox(width: 8),
+                            Text(
+                              'Payment Pending',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Complete online payment to confirm your order and begin packing.',
+                          style: TextStyle(fontSize: 13, color: Color(0xFF78350F)),
+                        ),
+                        if (order.reservationExpiresAt != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            _formatReservationText(order.reservationExpiresAt!),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF92400E),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               if (order.deliveryOtp != null && order.deliveryOtp!.isNotEmpty) ...[
                 Card(
@@ -236,6 +355,30 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                         ),
                       ),
                       const Divider(height: 18),
+                      _OrderBillRow(
+                        label: 'Item Subtotal',
+                        value: MoneyFormatter.formatPaise(order.pricing.subtotalPaise),
+                      ),
+                      if (order.pricing.discountPaise > 0) ...[
+                        const SizedBox(height: 4),
+                        _OrderBillRow(
+                          label: 'Discount',
+                          value: '- ${MoneyFormatter.formatPaise(order.pricing.discountPaise)}',
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      _OrderBillRow(
+                        label: 'Delivery Fee',
+                        value: order.pricing.deliveryFeePaise == 0
+                            ? 'FREE'
+                            : MoneyFormatter.formatPaise(order.pricing.deliveryFeePaise),
+                      ),
+                      const SizedBox(height: 4),
+                      _OrderBillRow(
+                        label: 'Taxes & GST',
+                        value: MoneyFormatter.formatPaise(order.pricing.taxPaise),
+                      ),
+                      const Divider(height: 18),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -278,9 +421,13 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
               const SizedBox(height: 16),
               if (order.needsPayment) ...[
                 FilledButton.icon(
-                  onPressed: _busy ? null : _retryGatewayOrder,
+                  onPressed: _busy ? null : () => _completePayment(order),
                   icon: const Icon(Icons.payment),
-                  label: const Text('Fetch / Retry Razorpay Payment Order'),
+                  label: Text(
+                    _busy
+                        ? 'Processing...'
+                        : 'Complete Payment (${MoneyFormatter.formatPaise(order.pricing.totalAmountPaise)})',
+                  ),
                 ),
                 const SizedBox(height: 10),
               ],
@@ -301,6 +448,24 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class _OrderBillRow extends StatelessWidget {
+  const _OrderBillRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+      ],
     );
   }
 }

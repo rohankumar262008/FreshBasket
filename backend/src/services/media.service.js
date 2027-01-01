@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { MediaAsset } = require('../models/MediaAsset');
+const { User } = require('../models/User');
 const cloudinaryProvider = require('../integrations/cloudinaryProvider');
 const { recordAuditLog } = require('./audit.service');
 const { ApiError } = require('../utils/ApiError');
@@ -168,9 +169,158 @@ async function cleanupAbandonedUploads({ env } = {}) {
   return { cleaned };
 }
 
+async function createCustomerAvatarSignature({ mimeType, fileSizeBytes, userId, env }) {
+  if (!ALLOWED_MIME_TYPES.includes(mimeType)) {
+    throw ApiError.badRequest(
+      'Only JPEG, PNG, and WebP images are allowed',
+      [],
+      'INVALID_IMAGE_MIME'
+    );
+  }
+  if (!Number.isInteger(fileSizeBytes) || fileSizeBytes <= 0 || fileSizeBytes > MAX_IMAGE_BYTES) {
+    throw ApiError.badRequest(
+      'Image file size must be between 1 byte and 5 MB',
+      [],
+      'INVALID_IMAGE_SIZE'
+    );
+  }
+
+  const targetFolder = 'freshbasket/avatars';
+  const uniqueId = `${userId.toString()}-${crypto.randomUUID()}`;
+  const publicId = `${targetFolder}/${uniqueId}`;
+
+  const signed = cloudinaryProvider.generateUploadSignature({
+    folder: targetFolder,
+    publicId: uniqueId,
+    env
+  });
+
+  await MediaAsset.create({
+    publicId,
+    folder: targetFolder,
+    declaredMimeType: mimeType,
+    status: 'SIGNED',
+    resourceType: 'User',
+    resourceId: userId.toString(),
+    uploadedByUserId: userId,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000)
+  });
+
+  return {
+    ...signed,
+    publicId,
+    assetLeafId: uniqueId,
+    maxBytes: MAX_IMAGE_BYTES
+  };
+}
+
+async function verifyAndAttachCustomerAvatar({ publicId, userId, env }) {
+  const asset = await MediaAsset.findOne({
+    publicId,
+    folder: 'freshbasket/avatars',
+    uploadedByUserId: userId
+  });
+  if (!asset) {
+    throw ApiError.notFound('Signed avatar asset not found', 'MEDIA_ASSET_NOT_FOUND');
+  }
+  if (asset.status === 'DELETED') {
+    throw ApiError.conflict('Media asset has already been deleted', 'MEDIA_ASSET_DELETED');
+  }
+
+  const user = await User.findById(userId);
+  if (!user) {
+    throw ApiError.notFound('Customer not found', 'USER_NOT_FOUND');
+  }
+
+  // External Cloudinary API call runs outside any MongoDB transaction
+  const meta = await cloudinaryProvider.fetchAssetMetadata(publicId, env);
+  if (!ALLOWED_FORMATS.includes(meta.format)) {
+    await cloudinaryProvider.destroyAsset(publicId, env).catch(() => {});
+    asset.status = 'DELETED';
+    await asset.save();
+    throw ApiError.badRequest(
+      `Verified image format (${meta.format}) is not allowed`,
+      [],
+      'UNSUPPORTED_CLOUDINARY_FORMAT'
+    );
+  }
+  if (meta.bytes <= 0 || meta.bytes > MAX_IMAGE_BYTES) {
+    await cloudinaryProvider.destroyAsset(publicId, env).catch(() => {});
+    asset.status = 'DELETED';
+    await asset.save();
+    throw ApiError.badRequest(
+      'Uploaded image exceeds maximum 5 MB limit',
+      [],
+      'IMAGE_TOO_LARGE'
+    );
+  }
+
+  asset.verifiedFormat = meta.format;
+  asset.verifiedBytes = meta.bytes;
+  asset.url = meta.secureUrl;
+  asset.status = 'ATTACHED';
+  asset.resourceType = 'User';
+  asset.resourceId = userId.toString();
+  await asset.save();
+
+  user.avatarUrl = meta.secureUrl;
+  await user.save();
+
+  // Best-effort cleanup of previous avatar assets owned by this customer
+  const previousAssets = await MediaAsset.find({
+    folder: 'freshbasket/avatars',
+    resourceType: 'User',
+    resourceId: userId.toString(),
+    status: 'ATTACHED',
+    _id: { $ne: asset._id }
+  });
+  for (const prev of previousAssets) {
+    await cloudinaryProvider.destroyAsset(prev.publicId, env).catch(() => {});
+    prev.status = 'DELETED';
+    await prev.save();
+  }
+
+  return {
+    user: user.toSafeJSON(),
+    asset: {
+      publicId: asset.publicId,
+      url: asset.url,
+      format: asset.verifiedFormat,
+      bytes: asset.verifiedBytes
+    }
+  };
+}
+
+async function removeCustomerAvatar({ userId, env }) {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw ApiError.notFound('Customer not found', 'USER_NOT_FOUND');
+  }
+
+  user.avatarUrl = '';
+  await user.save();
+
+  const attachedAssets = await MediaAsset.find({
+    folder: 'freshbasket/avatars',
+    resourceType: 'User',
+    resourceId: userId.toString(),
+    status: 'ATTACHED'
+  });
+  for (const asset of attachedAssets) {
+    await cloudinaryProvider.destroyAsset(asset.publicId, env).catch(() => {});
+    asset.status = 'DELETED';
+    await asset.save();
+  }
+
+  return { user: user.toSafeJSON() };
+}
+
 module.exports = {
   createUploadSignature,
   verifyAndAttachAsset,
   deleteAsset,
-  cleanupAbandonedUploads
+  cleanupAbandonedUploads,
+  createCustomerAvatarSignature,
+  verifyAndAttachCustomerAvatar,
+  removeCustomerAvatar
 };

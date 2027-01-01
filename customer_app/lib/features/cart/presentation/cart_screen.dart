@@ -44,6 +44,18 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    if (auth.status == AuthStatus.unknown) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('My Cart', style: TextStyle(fontWeight: FontWeight.w800))),
+        body: auth.sessionRestoreFailed
+            ? AppErrorView(
+                message: auth.errorMessage ??
+                    'Unable to restore your session. Please check your connection and try again.',
+                onRetry: () => ref.read(authControllerProvider.notifier).restoreSession(),
+              )
+            : const AppLoadingView(message: 'Restoring your session...'),
+      );
+    }
     if (!auth.isAuthenticated) {
       return Scaffold(
         appBar: AppBar(title: const Text('My Cart', style: TextStyle(fontWeight: FontWeight.w800))),

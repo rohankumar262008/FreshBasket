@@ -96,16 +96,28 @@ class ApiClient {
       final newAccess = data?['accessToken'] as String?;
       final newRefresh = data?['refreshToken'] as String?;
 
-      if (newAccess != null && newRefresh != null) {
+      if (newAccess != null &&
+          newAccess.isNotEmpty &&
+          newRefresh != null &&
+          newRefresh.isNotEmpty) {
         await _tokenStorage.saveTokens(accessToken: newAccess, refreshToken: newRefresh);
         return newAccess;
       }
-    } catch (_) {
-      // Refresh failed or token was revoked
-    }
 
-    await _tokenStorage.clearTokens();
-    onSessionExpired?.call();
-    return null;
+      await _tokenStorage.clearTokens();
+      onSessionExpired?.call();
+      return null;
+    } on DioException catch (err) {
+      final status = err.response?.statusCode;
+      // Clear tokens only when the backend explicitly rejects the refresh token/session.
+      // Preserve tokens on network errors, timeouts, Render cold starts, or 5xx responses.
+      if (status == 401 || status == 403) {
+        await _tokenStorage.clearTokens();
+        onSessionExpired?.call();
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 }

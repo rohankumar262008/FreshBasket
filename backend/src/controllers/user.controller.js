@@ -1,7 +1,8 @@
 const userService = require('../services/user.service');
+const mediaService = require('../services/media.service');
 const { sendSuccess } = require('../utils/ApiResponse');
 
-function createUserController() {
+function createUserController(env) {
   return {
     async getProfile(req, res) {
       const profile = await userService.getProfile(req.user.id);
@@ -18,6 +19,44 @@ function createUserController() {
         statusCode: 200,
         message: 'Customer profile updated',
         data: { user: profile }
+      });
+    },
+
+    async createAvatarSignature(req, res) {
+      const data = await mediaService.createCustomerAvatarSignature({
+        ...req.body,
+        userId: req.user.id,
+        env
+      });
+      return sendSuccess(res, {
+        statusCode: 201,
+        message: 'Profile photo upload signature generated',
+        data
+      });
+    },
+
+    async verifyAvatarUpload(req, res) {
+      const data = await mediaService.verifyAndAttachCustomerAvatar({
+        publicId: req.body.publicId,
+        userId: req.user.id,
+        env
+      });
+      return sendSuccess(res, {
+        statusCode: 200,
+        message: 'Profile photo updated',
+        data
+      });
+    },
+
+    async removeAvatar(req, res) {
+      const data = await mediaService.removeCustomerAvatar({
+        userId: req.user.id,
+        env
+      });
+      return sendSuccess(res, {
+        statusCode: 200,
+        message: 'Profile photo removed',
+        data
       });
     },
 

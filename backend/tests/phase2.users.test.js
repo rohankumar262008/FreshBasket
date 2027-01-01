@@ -2,10 +2,12 @@ const request = require('supertest');
 const { loadEnv } = require('../src/config/env');
 const { createApp } = require('../src/app');
 const otpProvider = require('../src/integrations/otpProvider');
+const cloudinaryProvider = require('../src/integrations/cloudinaryProvider');
 const { User } = require('../src/models/User');
 const { Address } = require('../src/models/Address');
 const { Admin } = require('../src/models/Admin');
 const { StoreSettings } = require('../src/models/StoreSettings');
+const { MediaAsset } = require('../src/models/MediaAsset');
 const { OtpChallenge } = require('../src/models/OtpChallenge');
 const { RefreshToken } = require('../src/models/RefreshToken');
 const { seedInitialData } = require('../src/seeds/seedInitial');
@@ -28,6 +30,7 @@ describe('Phase 2 — Customer Profile, Addresses (Manual & Maps) & Idempotent S
   beforeEach(async () => {
     await Promise.all([
       User.deleteMany({}),
+      MediaAsset.deleteMany({}),
       Address.deleteMany({}),
       Admin.deleteMany({}),
       StoreSettings.deleteMany({}),
@@ -157,4 +160,105 @@ describe('Phase 2 — Customer Profile, Addresses (Manual & Maps) & Idempotent S
     expect(await Admin.countDocuments({})).toBe(1);
     expect(await StoreSettings.countDocuments({})).toBe(1);
   });
+
+  test('Customer avatar upload signature, Cloudinary verification, persistence, ownership isolation, and removal', async () => {
+    const clEnv = loadEnv(
+      {
+        ...process.env,
+        OTP_IP_RATE_LIMIT_MAX: '200',
+        OTP_PHONE_RATE_LIMIT_MAX: '50',
+        CLOUDINARY_CLOUD_NAME: 'freshbasket-test',
+        CLOUDINARY_API_KEY: 'cl_test_key_123',
+        CLOUDINARY_API_SECRET: 'cl_super_secret_should_never_leak'
+      },
+      { loadDotenv: false, forceReload: false }
+    );
+    const clApp = createApp(clEnv);
+
+    const customerA = await registerCustomerWithApp(clApp, '+919876544441');
+    const customerB = await registerCustomerWithApp(clApp, '+919876544442');
+
+    // Invalid MIME rejected
+    const badMime = await request(clApp)
+      .post('/api/v1/users/profile/avatar/signature')
+      .set('Authorization', `Bearer ${customerA.accessToken}`)
+      .send({ mimeType: 'application/pdf', fileSizeBytes: 1024 });
+    expect(badMime.status).toBe(400);
+    expect(badMime.body.error.code).toBe('INVALID_IMAGE_MIME');
+
+    // Valid signature
+    const sigRes = await request(clApp)
+      .post('/api/v1/users/profile/avatar/signature')
+      .set('Authorization', `Bearer ${customerA.accessToken}`)
+      .send({ mimeType: 'image/png', fileSizeBytes: 2048 });
+    expect(sigRes.status).toBe(201);
+    expect(sigRes.body.data.folder).toBe('freshbasket/avatars');
+    expect(sigRes.body.data.publicId).toContain('freshbasket/avatars/');
+    expect(JSON.stringify(sigRes.body)).not.toContain('cl_super_secret_should_never_leak');
+
+    const { publicId } = sigRes.body.data;
+
+    // Customer B cannot verify Customer A's signed avatar
+    const crossVerify = await request(clApp)
+      .post('/api/v1/users/profile/avatar/verify')
+      .set('Authorization', `Bearer ${customerB.accessToken}`)
+      .send({ publicId });
+    expect(crossVerify.status).toBe(404);
+
+    // Mock Cloudinary metadata & destroy
+    const metaSpy = jest.spyOn(cloudinaryProvider, 'fetchAssetMetadata').mockResolvedValue({
+      publicId,
+      format: 'png',
+      bytes: 2048,
+      secureUrl: 'https://res.cloudinary.com/freshbasket-test/image/upload/v1/avatar-a.png',
+      width: 256,
+      height: 256
+    });
+    const destroySpy = jest
+      .spyOn(cloudinaryProvider, 'destroyAsset')
+      .mockResolvedValue({ result: 'ok' });
+
+    try {
+      const verifyRes = await request(clApp)
+        .post('/api/v1/users/profile/avatar/verify')
+        .set('Authorization', `Bearer ${customerA.accessToken}`)
+        .send({ publicId });
+      expect(verifyRes.status).toBe(200);
+      expect(verifyRes.body.data.user.avatarUrl).toBe(
+        'https://res.cloudinary.com/freshbasket-test/image/upload/v1/avatar-a.png'
+      );
+
+      // Persisted on GET /users/profile
+      const profileRes = await request(clApp)
+        .get('/api/v1/users/profile')
+        .set('Authorization', `Bearer ${customerA.accessToken}`);
+      expect(profileRes.status).toBe(200);
+      expect(profileRes.body.data.user.avatarUrl).toBe(
+        'https://res.cloudinary.com/freshbasket-test/image/upload/v1/avatar-a.png'
+      );
+
+      // Remove avatar clears avatarUrl and destroys Cloudinary asset
+      const removeRes = await request(clApp)
+        .delete('/api/v1/users/profile/avatar')
+        .set('Authorization', `Bearer ${customerA.accessToken}`);
+      expect(removeRes.status).toBe(200);
+      expect(removeRes.body.data.user.avatarUrl).toBe('');
+      expect(destroySpy).toHaveBeenCalledWith(publicId, clEnv);
+    } finally {
+      metaSpy.mockRestore();
+      destroySpy.mockRestore();
+    }
+  });
 });
+
+async function registerCustomerWithApp(targetApp, phone) {
+  const spy = jest.spyOn(otpProvider, 'sendOtp').mockResolvedValue({ delivered: true });
+  await request(targetApp).post('/api/v1/auth/customer/otp/request').send({ phone });
+  const otp = spy.mock.calls[0][0].otp;
+  spy.mockRestore();
+
+  const verify = await request(targetApp)
+    .post('/api/v1/auth/customer/otp/verify')
+    .send({ phone, otp, name: 'Test Customer' });
+  return verify.body.data;
+}

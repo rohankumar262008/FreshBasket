@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
@@ -7,14 +9,52 @@ import '../../../core/providers/core_providers.dart';
 import '../../auth/domain/auth_models.dart';
 import '../domain/address_model.dart';
 
+typedef CloudinaryUploadFn = Future<void> Function({
+  required String cloudName,
+  required String apiKey,
+  required int timestamp,
+  required String signature,
+  required String folder,
+  required String assetLeafId,
+  required Uint8List bytes,
+  required String filename,
+});
+
+Future<void> _defaultCloudinaryUpload({
+  required String cloudName,
+  required String apiKey,
+  required int timestamp,
+  required String signature,
+  required String folder,
+  required String assetLeafId,
+  required Uint8List bytes,
+  required String filename,
+}) async {
+  final form = FormData.fromMap({
+    'file': MultipartFile.fromBytes(bytes, filename: filename),
+    'api_key': apiKey,
+    'timestamp': timestamp.toString(),
+    'signature': signature,
+    'folder': folder,
+    'public_id': assetLeafId,
+    'allowed_formats': 'jpg,jpeg,png,webp',
+  });
+  await Dio().post<void>('https://api.cloudinary.com/v1_1/$cloudName/image/upload', data: form);
+}
+
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
   return ProfileRepository(client: ref.watch(apiClientProvider));
 });
 
 class ProfileRepository {
-  ProfileRepository({required ApiClient client}) : _client = client;
+  ProfileRepository({
+    required ApiClient client,
+    CloudinaryUploadFn? cloudinaryUploader,
+  })  : _client = client,
+        _cloudinaryUploader = cloudinaryUploader ?? _defaultCloudinaryUpload;
 
   final ApiClient _client;
+  final CloudinaryUploadFn _cloudinaryUploader;
 
   Future<CustomerUser> updateProfile({
     String? name,
@@ -99,6 +139,60 @@ class ProfileRepository {
   Future<void> deleteAddress(String addressId) async {
     try {
       await _client.dio.delete(ApiEndpoints.userAddressById(addressId));
+    } on DioException catch (err) {
+      throw ApiException.fromDioException(err);
+    }
+  }
+
+  Future<CustomerUser> uploadProfilePhoto({
+    required Uint8List bytes,
+    required String filename,
+    required String mimeType,
+  }) async {
+    try {
+      final sigRes = await _client.dio.post(
+        ApiEndpoints.userAvatarSignature,
+        data: {
+          'mimeType': mimeType,
+          'fileSizeBytes': bytes.lengthInBytes,
+        },
+      );
+      final sigData = (sigRes.data?['data'] as Map<String, dynamic>?) ?? const {};
+      final cloudName = (sigData['cloudName'] as String?) ?? '';
+      final apiKey = (sigData['apiKey'] as String?) ?? '';
+      final timestamp = (sigData['timestamp'] as num?)?.toInt() ?? 0;
+      final signature = (sigData['signature'] as String?) ?? '';
+      final folder = (sigData['folder'] as String?) ?? '';
+      final publicId = (sigData['publicId'] as String?) ?? '';
+      final assetLeafId = (sigData['assetLeafId'] as String?) ?? '';
+
+      await _cloudinaryUploader(
+        cloudName: cloudName,
+        apiKey: apiKey,
+        timestamp: timestamp,
+        signature: signature,
+        folder: folder,
+        assetLeafId: assetLeafId,
+        bytes: bytes,
+        filename: filename,
+      );
+
+      final verifyRes = await _client.dio.post(
+        ApiEndpoints.userAvatarVerify,
+        data: {'publicId': publicId},
+      );
+      final verifyData = (verifyRes.data?['data'] as Map<String, dynamic>?) ?? const {};
+      return CustomerUser.fromJson((verifyData['user'] as Map<String, dynamic>?) ?? const {});
+    } on DioException catch (err) {
+      throw ApiException.fromDioException(err);
+    }
+  }
+
+  Future<CustomerUser> removeProfilePhoto() async {
+    try {
+      final res = await _client.dio.delete(ApiEndpoints.userAvatar);
+      final data = (res.data?['data'] as Map<String, dynamic>?) ?? const {};
+      return CustomerUser.fromJson((data['user'] as Map<String, dynamic>?) ?? const {});
     } on DioException catch (err) {
       throw ApiException.fromDioException(err);
     }

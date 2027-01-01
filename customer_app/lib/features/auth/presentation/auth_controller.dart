@@ -10,10 +10,16 @@ class AuthState {
     required this.status,
     this.user,
     this.isBusy = false,
+    this.sessionRestoreFailed = false,
     this.errorMessage,
   });
 
-  const AuthState.unknown() : this(status: AuthStatus.unknown);
+  const AuthState.unknown({bool sessionRestoreFailed = false, String? errorMessage})
+      : this(
+          status: AuthStatus.unknown,
+          sessionRestoreFailed: sessionRestoreFailed,
+          errorMessage: errorMessage,
+        );
   const AuthState.unauthenticated({String? errorMessage})
       : this(status: AuthStatus.unauthenticated, errorMessage: errorMessage);
   const AuthState.authenticated(CustomerUser user)
@@ -22,6 +28,7 @@ class AuthState {
   final AuthStatus status;
   final CustomerUser? user;
   final bool isBusy;
+  final bool sessionRestoreFailed;
   final String? errorMessage;
 
   bool get isAuthenticated => status == AuthStatus.authenticated && user != null;
@@ -30,6 +37,7 @@ class AuthState {
     AuthStatus? status,
     CustomerUser? user,
     bool? isBusy,
+    bool? sessionRestoreFailed,
     String? errorMessage,
     bool clearError = false,
   }) {
@@ -37,6 +45,7 @@ class AuthState {
       status: status ?? this.status,
       user: user ?? this.user,
       isBusy: isBusy ?? this.isBusy,
+      sessionRestoreFailed: sessionRestoreFailed ?? this.sessionRestoreFailed,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
@@ -57,12 +66,21 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> restoreSession() async {
+    if (state.status == AuthStatus.unknown && state.sessionRestoreFailed) {
+      state = const AuthState.unknown();
+    }
     final repo = ref.read(authRepositoryProvider);
-    final user = await repo.restoreSession();
-    if (user != null) {
-      state = AuthState.authenticated(user);
-    } else {
-      state = const AuthState.unauthenticated();
+    final result = await repo.restoreSession();
+    switch (result.status) {
+      case SessionRestoreStatus.authenticated:
+        state = AuthState.authenticated(result.user!);
+      case SessionRestoreStatus.unauthenticated:
+        state = const AuthState.unauthenticated();
+      case SessionRestoreStatus.transientFailure:
+        state = AuthState.unknown(
+          sessionRestoreFailed: true,
+          errorMessage: result.errorMessage,
+        );
     }
   }
 

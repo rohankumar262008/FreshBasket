@@ -4,6 +4,8 @@ const { createAuthenticateMiddleware, authorize } = require('../middlewares/auth
 const { validate } = require('../middlewares/validate');
 const {
   updateProfileSchema,
+  avatarSignatureSchema,
+  avatarVerifySchema,
   registerFcmTokenSchema,
   createAddressSchema,
   updateAddressSchema,
@@ -12,7 +14,7 @@ const {
 
 function createUserRouter(env) {
   const router = express.Router();
-  const controller = createUserController();
+  const controller = createUserController(env);
   const authenticate = createAuthenticateMiddleware(env);
 
   // All /users routes require an authenticated customer
@@ -20,6 +22,13 @@ function createUserRouter(env) {
 
   router.get('/profile', controller.getProfile);
   router.patch('/profile', validate(updateProfileSchema), controller.updateProfile);
+  router.post(
+    '/profile/avatar/signature',
+    validate(avatarSignatureSchema),
+    controller.createAvatarSignature
+  );
+  router.post('/profile/avatar/verify', validate(avatarVerifySchema), controller.verifyAvatarUpload);
+  router.delete('/profile/avatar', controller.removeAvatar);
   router.post('/fcm-token', validate(registerFcmTokenSchema), controller.registerFcmToken);
   router.delete('/fcm-token', validate(registerFcmTokenSchema), controller.unregisterFcmToken);
 

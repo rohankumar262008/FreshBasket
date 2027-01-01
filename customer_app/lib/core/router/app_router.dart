@@ -24,7 +24,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(refreshNotifier.dispose);
 
   ref.listen<AuthState>(authControllerProvider, (prev, next) {
-    if (prev?.isAuthenticated != next.isAuthenticated) {
+    if (prev?.status != next.status ||
+        prev?.isAuthenticated != next.isAuthenticated ||
+        prev?.sessionRestoreFailed != next.sessionRestoreFailed) {
       refreshNotifier.notify();
     }
   });
@@ -34,7 +36,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final authState = ref.read(authControllerProvider);
+      if (authState.status == AuthStatus.unknown) {
+        return null;
+      }
+
       final loc = state.matchedLocation;
+      if (authState.isAuthenticated && loc == '/login') {
+        return '/';
+      }
+
       final protected = loc == '/addresses' ||
           loc == '/checkout' ||
           loc == '/notifications' ||

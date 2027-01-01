@@ -10,7 +10,7 @@ const mediaAssetSchema = new mongoose.Schema(
     },
     folder: {
       type: String,
-      enum: ['freshbasket/products', 'freshbasket/categories'],
+      enum: ['freshbasket/products', 'freshbasket/categories', 'freshbasket/avatars'],
       required: true
     },
     declaredMimeType: {
@@ -36,7 +36,7 @@ const mediaAssetSchema = new mongoose.Schema(
     },
     resourceType: {
       type: String,
-      enum: ['Product', 'Category', null],
+      enum: ['Product', 'Category', 'User', null],
       default: null
     },
     resourceId: {
@@ -46,7 +46,12 @@ const mediaAssetSchema = new mongoose.Schema(
     uploadedByAdminId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Admin',
-      required: true
+      default: null
+    },
+    uploadedByUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
     },
     expiresAt: {
       type: Date,

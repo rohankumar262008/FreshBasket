@@ -15,9 +15,25 @@ export function readCookie(name: string): string | null {
 export function extractApiErrorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
     const data = err.response?.data as
-      | { message?: string; error?: { message?: string } }
+      | {
+          message?: string;
+          error?: {
+            message?: string;
+            details?: Array<{ field?: string; message?: string }>;
+          };
+        }
       | undefined;
-    return data?.error?.message || data?.message || err.message || 'Request failed';
+    const baseMessage = data?.error?.message || data?.message || err.message || 'Request failed';
+    const details = Array.isArray(data?.error?.details) ? data.error.details : [];
+    const detailText = details
+      .map((d) => {
+        const msg = d?.message?.trim();
+        if (!msg) return '';
+        return d.field ? `${d.field}: ${msg}` : msg;
+      })
+      .filter(Boolean)
+      .join('; ');
+    return detailText ? `${baseMessage}: ${detailText}` : baseMessage;
   }
   if (err instanceof Error) return err.message;
   return 'Unexpected error occurred';

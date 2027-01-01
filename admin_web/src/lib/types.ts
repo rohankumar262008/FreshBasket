@@ -61,6 +61,19 @@ export interface ProductItem {
   isAvailable: boolean;
 }
 
+export interface InventoryItem {
+  productId: string;
+  name: string;
+  sku: string;
+  stock: number;
+  reservedStock: number;
+  availableStock: number;
+  lowStockThreshold: number;
+  isAvailable: boolean;
+  isActive: boolean;
+  updatedAt?: string;
+}
+
 export interface InventoryAdjustmentItem {
   id: string;
   type: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import axios from 'axios';
 import { formatPaise, paiseToRupeesInput, rupeesToPaise } from '../lib/money';
@@ -483,5 +483,116 @@ describe('admin_web — Money, Single-Flight Refresh, Auth Guard & Login', () =>
     );
 
     expect(await screen.findByText('No inventory items found')).toBeInTheDocument();
+  });
+
+  it('CategoriesPage supports uploading, previewing, creating, replacing, and safely removing category images', async () => {
+    const axiosPostSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: { secure_url: 'https://cdn.example.com/new.png' } });
+
+    const categoriesState = [
+      {
+        id: 'cat_1',
+        name: 'Fruits',
+        slug: 'fruits',
+        image: { url: 'https://cdn.example.com/old-fruits.png', publicId: 'freshbasket/categories/old_1' },
+        displayOrder: 1,
+        isActive: true
+      }
+    ];
+
+    const getMock = vi.fn(async () => ({ data: { data: { categories: categoriesState } } }));
+    const postMock = vi.fn(async (url: string, body?: Record<string, unknown>) => {
+      if (url === '/admin/uploads/signature') {
+        return {
+          data: {
+            data: {
+              signature: 'sig_1',
+              timestamp: 123456,
+              cloudName: 'demo',
+              apiKey: 'key_1',
+              folder: 'freshbasket/categories',
+              publicId: 'freshbasket/categories/new_1',
+              assetLeafId: 'new_1'
+            }
+          }
+        };
+      }
+      if (url === '/admin/uploads/verify') {
+        return {
+          data: {
+            data: {
+              publicId: 'freshbasket/categories/new_1',
+              url: 'https://cdn.example.com/new-cat.png'
+            }
+          }
+        };
+      }
+      if (url === '/categories') {
+        return { data: { data: { category: { id: 'cat_2', ...body } } } };
+      }
+      return { data: { data: {} } };
+    });
+    const patchMock = vi.fn(async () => ({ data: { data: { category: categoriesState[0] } } }));
+    const deleteMock = vi.fn(async () => ({ data: { data: { deleted: true } } }));
+
+    mockUseAuth.mockReturnValue({
+      admin: { id: 'a1', email: 'admin@freshbasket.local', name: 'Admin', role: 'super_admin' },
+      isInitializing: false,
+      api: { get: getMock, post: postMock, patch: patchMock, delete: deleteMock },
+      login: vi.fn(),
+      logout: vi.fn()
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <CategoriesPage />
+      </MemoryRouter>
+    );
+
+    await screen.findByText('Fruits');
+
+    // Upload image in Add Category form -> preview appears before saving
+    const addFileInput = container.querySelector('form input[type="file"]') as HTMLInputElement;
+    const file = new File(['img-bytes'], 'dairy.png', { type: 'image/png' });
+    fireEvent.change(addFileInput, { target: { files: [file] } });
+
+    expect(await screen.findByAltText('Uploaded preview')).toHaveAttribute(
+      'src',
+      'https://cdn.example.com/new-cat.png'
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('Category name'), { target: { value: 'Dairy' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Category' }));
+
+    await screen.findByText('Category created');
+    expect(postMock).toHaveBeenCalledWith(
+      '/categories',
+      expect.objectContaining({
+        name: 'Dairy',
+        image: {
+          url: 'https://cdn.example.com/new-cat.png',
+          publicId: 'freshbasket/categories/new_1'
+        }
+      })
+    );
+
+    // Edit existing category and remove image -> DELETE /admin/uploads runs ONLY after PATCH succeeds
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    const removeButtons = within(dialog).getAllByRole('button', { name: 'Remove' });
+    fireEvent.click(removeButtons[0]);
+    expect(deleteMock).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await screen.findByText('Category updated');
+
+    expect(patchMock).toHaveBeenCalledWith(
+      '/categories/cat_1',
+      expect.objectContaining({ image: null })
+    );
+    expect(deleteMock).toHaveBeenCalledWith('/admin/uploads', {
+      data: { publicId: 'freshbasket/categories/old_1' }
+    });
+
+    axiosPostSpy.mockRestore();
   });
 });

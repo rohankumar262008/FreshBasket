@@ -173,6 +173,26 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     (cat) => Padding(
                       padding: const EdgeInsets.only(left: 8),
                       child: ChoiceChip(
+                        avatar: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: cat.imageUrl.isNotEmpty
+                              ? Image.network(
+                                  cat.imageUrl,
+                                  width: 22,
+                                  height: 22,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => const Icon(
+                                    Icons.category_outlined,
+                                    size: 16,
+                                    color: AppColors.primary,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.category_outlined,
+                                  size: 16,
+                                  color: AppColors.primary,
+                                ),
+                        ),
                         label: Text(cat.name),
                         selected: state.query.categoryId == cat.id,
                         onSelected: (_) =>

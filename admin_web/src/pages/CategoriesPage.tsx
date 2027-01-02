@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpDown } from 'lucide-react';
+import { ArrowUpDown, ImageIcon } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import { ImageUploader, type UploadedImageAsset } from '../components/ImageUploader';
 import { EmptyView, ErrorView, LoadingView, StatusBadge } from '../components/StateViews';
 import { extractApiErrorMessage } from '../lib/apiClient';
 import type { CategoryItem } from '../lib/types';
@@ -21,12 +22,14 @@ export function CategoriesPage() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [displayOrder, setDisplayOrder] = useState('1');
+  const [uploadedImage, setUploadedImage] = useState<UploadedImageAsset | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [editingCategory, setEditingCategory] = useState<CategoryItem | null>(null);
   const [editName, setEditName] = useState('');
   const [editSlug, setEditSlug] = useState('');
   const [editDisplayOrder, setEditDisplayOrder] = useState('0');
+  const [editImage, setEditImage] = useState<UploadedImageAsset | null>(null);
   const [editSaving, setEditSaving] = useState(false);
 
   const [deactivatingCategory, setDeactivatingCategory] = useState<CategoryItem | null>(null);
@@ -88,11 +91,15 @@ export function CategoriesPage() {
       await api.post('/categories', {
         name: name.trim(),
         slug: slug.trim() || undefined,
-        displayOrder: parsedOrder
+        displayOrder: parsedOrder,
+        ...(uploadedImage
+          ? { image: { url: uploadedImage.url, publicId: uploadedImage.publicId } }
+          : {})
       });
       setName('');
       setSlug('');
       setDisplayOrder('1');
+      setUploadedImage(null);
       setActionMsg('Category created');
       await loadCategories();
     } catch (err) {
@@ -107,6 +114,9 @@ export function CategoriesPage() {
     setEditName(cat.name);
     setEditSlug(cat.slug);
     setEditDisplayOrder(String(cat.displayOrder));
+    setEditImage(
+      cat.image?.url ? { url: cat.image.url, publicId: cat.image.publicId || '' } : null
+    );
     setActionMsg(null);
   }
 
@@ -133,12 +143,28 @@ export function CategoriesPage() {
 
     setEditSaving(true);
     setActionMsg(null);
+    const oldImageUrl = editingCategory.image?.url?.trim() || '';
+    const oldPublicId = editingCategory.image?.publicId?.trim() || '';
+    const nextImageUrl = editImage?.url?.trim() || '';
+    const nextPublicId = editImage?.publicId?.trim() || '';
+    const imageChanged = oldImageUrl !== nextImageUrl || oldPublicId !== nextPublicId;
+
     try {
       await api.patch(`/categories/${editingCategory.id}`, {
         name: trimmedName,
         slug: trimmedSlug,
-        displayOrder: parsedOrder
+        displayOrder: parsedOrder,
+        ...(imageChanged
+          ? {
+              image: nextImageUrl
+                ? { url: nextImageUrl, publicId: nextPublicId }
+                : null
+            }
+          : {})
       });
+      if (oldPublicId && oldPublicId !== nextPublicId) {
+        await api.delete('/admin/uploads', { data: { publicId: oldPublicId } }).catch(() => {});
+      }
       setEditingCategory(null);
       setActionMsg('Category updated');
       await loadCategories();
@@ -229,6 +255,15 @@ export function CategoriesPage() {
         >
           {saving ? 'Adding...' : 'Add Category'}
         </button>
+        <div className="sm:col-span-4">
+          <p className="mb-1.5 text-xs font-semibold text-slate-600">Category Image (optional)</p>
+          <ImageUploader
+            folder="categories"
+            value={uploadedImage}
+            onChange={setUploadedImage}
+            deferDelete
+          />
+        </div>
       </form>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -287,7 +322,22 @@ export function CategoriesPage() {
                 const isBusy = busyCategoryId === cat.id;
                 return (
                   <tr key={cat.id}>
-                    <td className="px-4 py-3 font-semibold text-slate-800">{cat.name}</td>
+                    <td className="px-4 py-3 font-semibold text-slate-800">
+                      <div className="flex items-center gap-3">
+                        {cat.image?.url ? (
+                          <img
+                            src={cat.image.url}
+                            alt={cat.name}
+                            className="h-9 w-9 rounded-lg border border-slate-200 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">
+                            <ImageIcon className="h-4 w-4" />
+                          </div>
+                        )}
+                        <span>{cat.name}</span>
+                      </div>
+                    </td>
                     <td className="px-4 py-3 text-slate-600">{cat.slug}</td>
                     <td className="px-4 py-3 text-slate-600">{cat.displayOrder}</td>
                     <td className="px-4 py-3">
@@ -379,6 +429,15 @@ export function CategoriesPage() {
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </label>
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-slate-700">Category Image</p>
+                <ImageUploader
+                  folder="categories"
+                  value={editImage}
+                  onChange={setEditImage}
+                  deferDelete
+                />
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button

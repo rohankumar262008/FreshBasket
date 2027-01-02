@@ -37,6 +37,10 @@ export interface CategoryItem {
   name: string;
   slug: string;
   description?: string;
+  image?: {
+    url: string;
+    publicId?: string;
+  };
   displayOrder: number;
   isActive: boolean;
 }

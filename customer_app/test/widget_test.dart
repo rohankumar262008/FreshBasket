@@ -22,6 +22,7 @@ import 'package:freshbasket_customer/features/cart/domain/cart_models.dart';
 import 'package:freshbasket_customer/features/cart/presentation/cart_controller.dart';
 import 'package:freshbasket_customer/features/catalog/domain/catalog_models.dart';
 import 'package:freshbasket_customer/features/catalog/presentation/catalog_controller.dart';
+import 'package:freshbasket_customer/features/catalog/presentation/catalog_screen.dart';
 import 'package:freshbasket_customer/features/orders/data/order_repository.dart';
 import 'package:freshbasket_customer/features/orders/data/razorpay_payment_service.dart';
 import 'package:freshbasket_customer/features/orders/domain/order_models.dart';
@@ -1027,6 +1028,52 @@ void main() {
     await tester.tap(find.text('Save Photo'));
     await tester.pumpAndSettle();
     expect(find.text('Photo upload is temporarily unavailable on the server.'), findsOneWidget);
+  });
+
+  testWidgets('HomeScreen and CatalogScreen render category images with fallback icon',
+      (tester) async {
+    final parsedWithImage = CategoryItem.fromJson({
+      'id': 'c_img',
+      'name': 'Fresh Fruits',
+      'slug': 'fresh-fruits',
+      'description': '',
+      'image': {'url': 'https://cdn.example.com/fruits.jpg', 'publicId': 'cat_1'},
+      'displayOrder': 1,
+    });
+    final parsedWithoutImage = CategoryItem.fromJson({
+      'id': 'c_no_img',
+      'name': 'Bakery',
+      'slug': 'bakery',
+      'description': '',
+      'displayOrder': 2,
+    });
+    expect(parsedWithImage.imageUrl, 'https://cdn.example.com/fruits.jpg');
+    expect(parsedWithoutImage.imageUrl, '');
+
+    final fakeFeed = HomeFeedData(
+      categories: [parsedWithImage, parsedWithoutImage],
+      featuredProducts: const [],
+      popularProducts: const [],
+      latestProducts: const [],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          catalogControllerProvider.overrideWith(_TestCatalogController.new),
+          homeFeedProvider.overrideWith((ref) async => fakeFeed),
+          categoriesProvider.overrideWith((ref) async => fakeFeed.categories),
+        ],
+        child: const MaterialApp(home: CatalogScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fresh Fruits'), findsOneWidget);
+    expect(find.text('Bakery'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byIcon(Icons.category_outlined), findsWidgets);
   });
 }
 

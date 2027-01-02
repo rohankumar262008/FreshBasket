@@ -141,6 +141,42 @@ describe('Phase 3 — Categories, Products, Search/Filter, Inventory & Authoriza
       .set('Authorization', `Bearer ${customerToken}`);
     expect(pubList.status).toBe(200);
     expect(pubList.body.data.categories).toHaveLength(1);
+    expect(pubList.body.data.categories[0].image).toEqual({
+      url: 'https://cdn.example.com/fruits.jpg',
+      publicId: 'cat_fruits'
+    });
+
+    // Updating without image retains existing image
+    const retainRes = await request(app)
+      .patch(`/api/v1/categories/${parentId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ displayOrder: 4 });
+    expect(retainRes.status).toBe(200);
+    expect(retainRes.body.data.category.image).toEqual({
+      url: 'https://cdn.example.com/fruits.jpg',
+      publicId: 'cat_fruits'
+    });
+
+    // Updating with new image replaces it
+    const replaceRes = await request(app)
+      .patch(`/api/v1/categories/${parentId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        image: { url: 'https://cdn.example.com/fruits-v2.jpg', publicId: 'cat_fruits_v2' }
+      });
+    expect(replaceRes.status).toBe(200);
+    expect(replaceRes.body.data.category.image).toEqual({
+      url: 'https://cdn.example.com/fruits-v2.jpg',
+      publicId: 'cat_fruits_v2'
+    });
+
+    // Explicit image removal clears image safely
+    const clearRes = await request(app)
+      .patch(`/api/v1/categories/${parentId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ image: null });
+    expect(clearRes.status).toBe(200);
+    expect(clearRes.body.data.category.image).toEqual({ url: '', publicId: '' });
   });
 
   test('Product CRUD, integer-paise discount validation, search (name/SKU), filter, sort & pagination', async () => {

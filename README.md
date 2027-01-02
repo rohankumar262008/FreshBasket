@@ -6,6 +6,34 @@ Repository: [https://github.com/rohankumar262008/FreshBasket](https://github.com
 
 ---
 
+##  Application Screenshots
+
+### Customer Mobile App
+
+| Home | Categories | Products | Cart |
+|---|---|---|---|
+| <img src="FreshBasket-Screenshots/customer-home.png" width="180"> | <img src="FreshBasket-Screenshots/customer-categories.png" width="180"> | <img src="FreshBasket-Screenshots/customer-products.png" width="180"> | <img src="FreshBasket-Screenshots/customer-cart.png" width="180"> |
+
+### Delivery Partner Mobile App
+
+| Assigned Deliveries |
+|---|
+| <img src="FreshBasket-Screenshots/delivery-assigned.png" width="220"> |
+
+### Admin Web Dashboard
+
+| Dashboard | Products |
+|---|---|
+| <img src="FreshBasket-Screenshots/admin-dashboard.png" width="400"> | <img src="FreshBasket-Screenshots/admin-products.png" width="400"> |
+
+| Categories | Orders |
+|---|---|
+| <img src="FreshBasket-Screenshots/admin-categories.png" width="400"> | <img src="FreshBasket-Screenshots/admin-orders.png" width="400"> |
+
+---
+
+---
+
 ## 1. Project Overview & Objectives
 
 FreshBasket is designed to support an end-to-end local grocery ordering, inventory, dispatch, and delivery workflow:

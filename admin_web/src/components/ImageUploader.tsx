@@ -24,11 +24,13 @@ export function validateImageFile(file: File): string | null {
 export function ImageUploader({
   folder,
   value,
-  onChange
+  onChange,
+  deferDelete = false
 }: {
   folder: 'products' | 'categories';
   value: UploadedImageAsset | null;
   onChange: (asset: UploadedImageAsset | null) => void;
+  deferDelete?: boolean;
 }) {
   const { api } = useAuth();
   const [uploading, setUploading] = useState(false);
@@ -83,7 +85,7 @@ export function ImageUploader({
         }
       );
 
-      if (value?.publicId && value.publicId !== verifyRes.data.data.publicId) {
+      if (!deferDelete && value?.publicId && value.publicId !== verifyRes.data.data.publicId) {
         await api.delete('/admin/uploads', { data: { publicId: value.publicId } }).catch(() => {});
       }
 
@@ -101,6 +103,10 @@ export function ImageUploader({
   async function handleRemove() {
     if (!value) return;
     setError(null);
+    if (deferDelete || !value.publicId) {
+      onChange(null);
+      return;
+    }
     try {
       await api.delete('/admin/uploads', { data: { publicId: value.publicId } });
       onChange(null);

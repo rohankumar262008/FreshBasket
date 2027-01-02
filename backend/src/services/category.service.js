@@ -125,7 +125,12 @@ async function updateCategory(id, updates, { adminId, req }) {
     }
   }
 
-  Object.assign(category, updates);
+  const normalizedUpdates = { ...updates };
+  if (normalizedUpdates.image === null) {
+    normalizedUpdates.image = { url: '', publicId: '' };
+  }
+
+  Object.assign(category, normalizedUpdates);
   await category.save();
 
   const afterState = category.toSafeJSON();

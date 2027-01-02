@@ -7,6 +7,13 @@ const imageSchema = z.object({
   publicId: z.string().trim().max(255).optional().default('')
 });
 
+const updateImageSchema = z
+  .object({
+    url: z.string().trim().max(500),
+    publicId: z.string().trim().max(255).optional().default('')
+  })
+  .nullable();
+
 const listCategoriesSchema = {
   query: z.object({
     parentId: z.string().trim().optional(),
@@ -56,7 +63,7 @@ const updateCategorySchema = {
         .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must be lowercase alphanumeric with hyphens')
         .optional(),
       description: z.string().trim().max(500).optional(),
-      image: imageSchema.optional(),
+      image: updateImageSchema.optional(),
       parentId: z.string().regex(objectIdRegex, 'Invalid parentId').nullable().optional(),
       displayOrder: z.number().int().min(0).max(10000).optional(),
       isActive: z.boolean().optional()
